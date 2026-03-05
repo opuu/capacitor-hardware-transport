@@ -1,17 +1,16 @@
 package rocks.opu.htransport;
 
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
-import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothDevice;
+import android.util.Base64;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import android.util.Base64;
-import android.annotation.SuppressLint;
-
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.Map;
 
 public class HardwareTransport {
 
@@ -46,7 +45,7 @@ public class HardwareTransport {
     public JSONArray discoverDevices(String type, Integer filterVendorId, Integer filterProductId) throws Exception {
         JSONArray devices = new JSONArray();
         if ("NETWORK".equals(type)) {
-             // TCP devices are typically discovered via known IPs or mDNS. Returning empty list for auto-discovery.
+            // TCP devices are typically discovered via known IPs or mDNS. Returning empty list for auto-discovery.
         } else if ("BLUETOOTH".equals(type)) {
             BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
             if (adapter == null || !adapter.isEnabled()) {
@@ -80,7 +79,7 @@ public class HardwareTransport {
 
     public void connect(String type, String address, int port, ConnectCallback callback) {
         Device deviceHandler;
-        
+
         if ("NETWORK".equals(type)) {
             deviceHandler = new TcpDevice(address, port);
         } else if ("BLUETOOTH".equals(type)) {
@@ -94,18 +93,21 @@ public class HardwareTransport {
 
         disconnect(deviceHandler.getId()); // Disconnect existing stream on this address if any
 
-        deviceHandler.connect(5000, new ConnectCallback() {
-            @Override
-            public void onSuccess() {
-                activeDevices.put(deviceHandler.getId(), deviceHandler);
-                callback.onSuccess();
-            }
+        deviceHandler.connect(
+            5000,
+            new ConnectCallback() {
+                @Override
+                public void onSuccess() {
+                    activeDevices.put(deviceHandler.getId(), deviceHandler);
+                    callback.onSuccess();
+                }
 
-            @Override
-            public void onError(String error) {
-                callback.onError(error);
+                @Override
+                public void onError(String error) {
+                    callback.onError(error);
+                }
             }
-        });
+        );
     }
 
     public void disconnect(String address) {
@@ -137,19 +139,22 @@ public class HardwareTransport {
 
         try {
             byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
-            device.write(data, new WriteCallback() {
-                @Override
-                public void onSuccess() {
-                    callback.onSuccess();
-                }
+            device.write(
+                data,
+                new WriteCallback() {
+                    @Override
+                    public void onSuccess() {
+                        callback.onSuccess();
+                    }
 
-                @Override
-                public void onError(String error) {
-                    callback.onError(error);
-                    // Drop connection on error natively
-                    disconnect(address);
+                    @Override
+                    public void onError(String error) {
+                        callback.onError(error);
+                        // Drop connection on error natively
+                        disconnect(address);
+                    }
                 }
-            });
+            );
         } catch (Exception e) {
             callback.onError("Invalid Base64 Data");
         }

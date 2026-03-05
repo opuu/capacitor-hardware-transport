@@ -7,7 +7,13 @@ import type {
   DeviceInfo,
   ConnectOptions,
   WriteOptions,
+  AutoReconnectOptions,
 } from './definitions';
+
+interface NavigatorWithHardware extends Navigator {
+  usb?: any;
+  bluetooth?: any;
+}
 
 export class HardwareTransportWeb extends WebPlugin implements HardwareTransportPlugin {
   private activeDevice: any = null;
@@ -32,11 +38,17 @@ export class HardwareTransportWeb extends WebPlugin implements HardwareTransport
 
   async discoverDevices(options: DiscoverOptions): Promise<{ devices: DeviceInfo[] }> {
     if (options.type === 'USB') {
-      const nav: any = navigator;
+      const nav: NavigatorWithHardware = navigator;
       if (!nav.usb) throw new Error('WebUSB not supported on this browser.');
+
       const device = await nav.usb.requestDevice({ filters: [] });
-      const address = device.serialNumber || Math.random().toString(36).substring(7);
+      console.log('[HardwareTransport] Raw USB device:', device);
+
+      // Use serialNumber when available; fall back to a stable vendorId:productId
+      // composite key so the address survives page refreshes.
+      const address = device.serialNumber || `${device.vendorId}:${device.productId}`;
       this.discoveredDevices[address] = device;
+
       return {
         devices: [
           {
@@ -48,8 +60,9 @@ export class HardwareTransportWeb extends WebPlugin implements HardwareTransport
         ],
       };
     } else if (options.type === 'BLUETOOTH') {
-      const nav: any = navigator;
+      const nav: NavigatorWithHardware = navigator;
       if (!nav.bluetooth) throw new Error('Web Bluetooth not supported.');
+
       let bluetoothOptions: any = { acceptAllDevices: true };
 
       if (options.services && options.services.length > 0) {
@@ -57,9 +70,17 @@ export class HardwareTransportWeb extends WebPlugin implements HardwareTransport
           filters: [{ services: options.services }],
           optionalServices: options.services,
         };
+      } else {
+        console.warn(
+          '[HardwareTransport] WARNING: Discovering Bluetooth devices without "services". ' +
+            'Web Bluetooth will use "acceptAllDevices: true", which PREVENTS auto-reconnect (permissions will be forgotten on reload).',
+        );
+        // If we must acceptAllDevices, we still need optionalServices declared to connect later
+        bluetoothOptions.optionalServices = ['000018f0-0000-1000-8000-00805f9b34fb'];
       }
 
       const device = await nav.bluetooth.requestDevice(bluetoothOptions);
+      console.log('[HardwareTransport] Raw BLE device:', device);
       const address = device.id;
       this.discoveredDevices[address] = device;
       return {
@@ -77,13 +98,80 @@ export class HardwareTransportWeb extends WebPlugin implements HardwareTransport
     throw new Error('Unsupported connection type');
   }
 
+  /**
+   * For USB on Web: attempt to silently find a previously granted device
+   * (via WebUSB's getDevices()) and populate discoveredDevices so that
+   * a subsequent connect() call can succeed without a user gesture.
+   */
+  private async trySilentUsbReconnect(address: string): Promise<boolean> {
+    const nav: NavigatorWithHardware = navigator;
+    if (!nav.usb) return false;
+    try {
+      const grantedDevices: any[] = await nav.usb.getDevices();
+      for (const device of grantedDevices) {
+        // Match using the same stable key logic as discoverDevices()
+        const devAddress = device.serialNumber || `${device.vendorId}:${device.productId}`;
+        if (devAddress === address) {
+          this.discoveredDevices[address] = device;
+          return true;
+        }
+      }
+    } catch {
+      // getDevices() may not be available in all browsers
+    }
+    return false;
+  }
+
+  /**
+   * For BLE on Web: attempt to silently find a previously granted device
+   * (via Web Bluetooth's getDevices()) and populate discoveredDevices so that
+   * a subsequent connect() call can succeed without a user gesture.
+   */
+  private async trySilentBleReconnect(address: string): Promise<boolean> {
+    const nav: NavigatorWithHardware = navigator;
+    if (!nav.bluetooth) {
+      console.warn('[HardwareTransport] BLE not supported in this browser');
+      return false;
+    }
+    if (typeof nav.bluetooth.getDevices !== 'function') {
+      console.warn('[HardwareTransport] navigator.bluetooth.getDevices() not supported — cannot silent-reconnect BLE');
+      return false;
+    }
+    try {
+      const grantedDevices: any[] = await nav.bluetooth.getDevices();
+      console.log(
+        `[HardwareTransport] BLE getDevices() returned ${grantedDevices.length} device(s):`,
+        grantedDevices.map((d: any) => ({ id: d.id, name: d.name })),
+      );
+      console.log('[HardwareTransport] Looking for id:', address);
+      for (const device of grantedDevices) {
+        if (device.id === address) {
+          console.log('[HardwareTransport] Silent BLE reconnect matched:', device);
+          this.discoveredDevices[address] = device;
+          return true;
+        }
+      }
+      console.warn('[HardwareTransport] No BLE device matched the saved address.');
+    } catch (err) {
+      console.warn('[HardwareTransport] getDevices() threw:', err);
+    }
+    return false;
+  }
+
   async connect(options: ConnectOptions): Promise<void> {
     await this.disconnect();
     this.activeType = options.type;
 
     if (options.type === 'USB') {
+      // If device not already in discoveredDevices (e.g. auto-reconnect path),
+      // attempt a silent lookup from previously granted devices first.
+      if (!this.discoveredDevices[options.address]) {
+        const found = await this.trySilentUsbReconnect(options.address);
+        if (!found) {
+          throw new Error('USB device not found in browser granted list. Call discoverDevices() to prompt the user.');
+        }
+      }
       const device = this.discoveredDevices[options.address];
-      if (!device) throw new Error('Device not found. Call discoverDevices first.');
       await device.open();
       if (device.configuration === null) {
         await device.selectConfiguration(1);
@@ -91,8 +179,15 @@ export class HardwareTransportWeb extends WebPlugin implements HardwareTransport
       await device.claimInterface(0);
       this.activeDevice = device;
     } else if (options.type === 'BLUETOOTH') {
+      // If device not in discoveredDevices (e.g. after a page refresh),
+      // attempt a silent lookup from previously granted BLE devices first.
+      if (!this.discoveredDevices[options.address]) {
+        const found = await this.trySilentBleReconnect(options.address);
+        if (!found) {
+          throw new Error('Device not found. Call discoverDevices() to prompt the user.');
+        }
+      }
       const device = this.discoveredDevices[options.address];
-      if (!device) throw new Error('Device not found. Call discoverDevices first.');
       if (!device.gatt) throw new Error('GATT not found on device');
       await device.gatt.connect();
       this.activeDevice = device;
@@ -175,5 +270,33 @@ export class HardwareTransportWeb extends WebPlugin implements HardwareTransport
     }
 
     throw new Error('No active connection or device setup');
+  }
+
+  // ── Auto-reconnect interface stubs ──────────────────────────────────────────
+  // The actual storage and retry logic lives in HardwareTransportClient (client.ts).
+  // These stubs satisfy the HardwareTransportPlugin interface on the web platform.
+
+  async getLastDevice(): Promise<ConnectOptions | null> {
+    try {
+      const raw = localStorage.getItem('ht_last_device');
+      if (!raw) return null;
+      return JSON.parse(raw) as ConnectOptions;
+    } catch {
+      return null;
+    }
+  }
+
+  async clearLastDevice(): Promise<void> {
+    try {
+      localStorage.removeItem('ht_last_device');
+    } catch {
+      // Silently ignore
+    }
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async autoReconnect(_options?: AutoReconnectOptions): Promise<boolean> {
+    // Delegated to HardwareTransportClient.autoReconnect() — not called directly.
+    throw new Error('Call HardwareTransport.autoReconnect() from the client module instead.');
   }
 }

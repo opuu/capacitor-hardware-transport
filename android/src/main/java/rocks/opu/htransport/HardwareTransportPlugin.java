@@ -116,7 +116,7 @@ public class HardwareTransportPlugin extends Plugin {
     public void write(PluginCall call) {
         String data = call.getString("data");
         String address = call.getString("address", this.activeAddress);
-        
+
         if (data == null) {
             call.reject("Must provide base64 data");
             return;

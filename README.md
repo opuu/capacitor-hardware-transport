@@ -90,6 +90,33 @@ await HardwareTransport.write({ data });
 await HardwareTransport.disconnect();
 ```
 
+### Auto-Reconnect
+
+You can automatically re-establish a connection to the last successfully connected hardware device (useful on app startup). On Android and iOS, this works natively. On Web, USB requires the device to be in the browser's previously granted list. 
+
+> **Note on Web Bluetooth:** Auto-reconnecting to Web Bluetooth devices requires the experimental `navigator.bluetooth.getDevices()` API. In most browsers (including many versions of Chrome), this feature is completely unsupported or hidden behind flags (e.g. `chrome://flags/#enable-web-bluetooth-new-permissions-backend`). If unsupported, `autoReconnect()` will safely return `false` or throw, allowing you to gracefully prompt the user to select the device again.
+
+```typescript
+// On app startup:
+try {
+  const reconnected = await HardwareTransport.autoReconnect({ maxRetries: 3 });
+  if (reconnected) {
+    console.log("Reconnected to last device!");
+  } else {
+    console.log("No previous device found — need to scan.");
+  }
+} catch (err) {
+  console.error("Auto-reconnect failed (device off/out of range):", err);
+}
+
+// To inspect the last connected device:
+const lastDevice = await HardwareTransport.getLastDevice();
+console.log(lastDevice); // { type: 'BLUETOOTH', address: '...', ... }
+
+// To forget the last device (prevents autoReconnect):
+await HardwareTransport.clearLastDevice();
+```
+
 ## API
 
 <docgen-index>
@@ -100,6 +127,9 @@ await HardwareTransport.disconnect();
 * [`connect(...)`](#connect)
 * [`disconnect()`](#disconnect)
 * [`write(...)`](#write)
+* [`getLastDevice()`](#getlastdevice)
+* [`clearLastDevice()`](#clearlastdevice)
+* [`autoReconnect(...)`](#autoreconnect)
 * [Interfaces](#interfaces)
 * [Type Aliases](#type-aliases)
 
@@ -118,6 +148,8 @@ Checks the status of specific hardware connection permissions natively.
 
 **Returns:** <code>Promise&lt;<a href="#permissionstatus">PermissionStatus</a>&gt;</code>
 
+**Since:** 0.0.1
+
 --------------------
 
 
@@ -128,8 +160,11 @@ requestPermissions() => Promise<PermissionStatus>
 ```
 
 Requests necessary hardware discovery/connection permissions from the user.
+Prompts platform-specific system dialogs.
 
 **Returns:** <code>Promise&lt;<a href="#permissionstatus">PermissionStatus</a>&gt;</code>
+
+**Since:** 0.0.1
 
 --------------------
 
@@ -141,12 +176,15 @@ discoverDevices(options: DiscoverOptions) => Promise<{ devices: DeviceInfo[]; }>
 ```
 
 Triggers a hardware scan for the specified connection type.
+Yields a list of devices available for connection.
 
-| Param         | Type                                                        |
-| ------------- | ----------------------------------------------------------- |
-| **`options`** | <code><a href="#discoveroptions">DiscoverOptions</a></code> |
+| Param         | Type                                                        | Description                               |
+| ------------- | ----------------------------------------------------------- | ----------------------------------------- |
+| **`options`** | <code><a href="#discoveroptions">DiscoverOptions</a></code> | Strategy and filters for the device scan. |
 
 **Returns:** <code>Promise&lt;{ devices: DeviceInfo[]; }&gt;</code>
+
+**Since:** 0.0.1
 
 --------------------
 
@@ -159,9 +197,11 @@ connect(options: ConnectOptions) => Promise<void>
 
 Attempts to establish an Input/Output stream with the specified hardware peripheral.
 
-| Param         | Type                                                      |
-| ------------- | --------------------------------------------------------- |
-| **`options`** | <code><a href="#connectoptions">ConnectOptions</a></code> |
+| Param         | Type                                                      | Description                                       |
+| ------------- | --------------------------------------------------------- | ------------------------------------------------- |
+| **`options`** | <code><a href="#connectoptions">ConnectOptions</a></code> | Information identifying the device to connect to. |
+
+**Since:** 0.0.1
 
 --------------------
 
@@ -172,7 +212,10 @@ Attempts to establish an Input/Output stream with the specified hardware periphe
 disconnect() => Promise<void>
 ```
 
-Severes all active streams and closes hardware sockets.
+Severs all active streams and closes hardware sockets.
+Retains the "Last Device" record in memory for `autoReconnect()`.
+
+**Since:** 0.0.1
 
 --------------------
 
@@ -183,11 +226,64 @@ Severes all active streams and closes hardware sockets.
 write(options: WriteOptions) => Promise<void>
 ```
 
-Enqueues a Base64-encoded string payload into the active hardware stream buffer.
+Enqueues a payload into the active hardware stream buffer.
+The underlying native plugins expect a Base64 encoded string payload. If using `HardwareTransportClient`, bytes are encoded automatically.
 
-| Param         | Type                                                  |
-| ------------- | ----------------------------------------------------- |
-| **`options`** | <code><a href="#writeoptions">WriteOptions</a></code> |
+| Param         | Type                                                  | Description                             |
+| ------------- | ----------------------------------------------------- | --------------------------------------- |
+| **`options`** | <code><a href="#writeoptions">WriteOptions</a></code> | Payload and transmission configuration. |
+
+**Since:** 0.0.1
+
+--------------------
+
+
+### getLastDevice()
+
+```typescript
+getLastDevice() => Promise<ConnectOptions | null>
+```
+
+Returns the last successfully connected device options, or null if no device has been connected.
+Useful for UI state restoration (e.g. displaying "Last Connected Printer").
+
+**Returns:** <code>Promise&lt;<a href="#connectoptions">ConnectOptions</a> | null&gt;</code>
+
+**Since:** 0.0.2
+
+--------------------
+
+
+### clearLastDevice()
+
+```typescript
+clearLastDevice() => Promise<void>
+```
+
+Removes the persisted last device, preventing future auto-reconnect calls from using it.
+Call this explicitly when the user requests to "Forget Device" or disconnects intentionally.
+
+**Since:** 0.0.2
+
+--------------------
+
+
+### autoReconnect(...)
+
+```typescript
+autoReconnect(options?: AutoReconnectOptions | undefined) => Promise<boolean>
+```
+
+Attempts to automatically reconnect to the last successfully connected device.
+Uses localStorage persistence under the hood. Fails safely if no previous device exists.
+
+| Param         | Type                                                                  | Description                    |
+| ------------- | --------------------------------------------------------------------- | ------------------------------ |
+| **`options`** | <code><a href="#autoreconnectoptions">AutoReconnectOptions</a></code> | Tuning for connection retries. |
+
+**Returns:** <code>Promise&lt;boolean&gt;</code>
+
+**Since:** 0.0.2
 
 --------------------
 
@@ -197,50 +293,50 @@ Enqueues a Base64-encoded string payload into the active hardware stream buffer.
 
 #### PermissionStatus
 
-| Prop            | Type                                                        | Description                                    |
-| --------------- | ----------------------------------------------------------- | ---------------------------------------------- |
-| **`bluetooth`** | <code><a href="#permissionstate">PermissionState</a></code> | Permission state for Bluetooth devices.        |
-| **`usb`**       | <code><a href="#permissionstate">PermissionState</a></code> | Permission state for USB devices.              |
-| **`network`**   | <code><a href="#permissionstate">PermissionState</a></code> | Permission state for Network traffic (TCP/IP). |
+| Prop            | Type                                                        | Description                                    | Since |
+| --------------- | ----------------------------------------------------------- | ---------------------------------------------- | ----- |
+| **`bluetooth`** | <code><a href="#permissionstate">PermissionState</a></code> | Permission state for Bluetooth devices.        | 0.0.1 |
+| **`usb`**       | <code><a href="#permissionstate">PermissionState</a></code> | Permission state for USB devices.              | 0.0.1 |
+| **`network`**   | <code><a href="#permissionstate">PermissionState</a></code> | Permission state for Network traffic (TCP/IP). | 0.0.1 |
 
 
 #### DeviceInfo
 
-| Prop            | Type                | Description                                                              |
-| --------------- | ------------------- | ------------------------------------------------------------------------ |
-| **`name`**      | <code>string</code> | Human-readable name of the device.                                       |
-| **`address`**   | <code>string</code> | Connection address of the device (IP Address, MAC address, or USB UUID). |
-| **`vendorId`**  | <code>string</code> | USB Vendor ID (for USB connection types).                                |
-| **`productId`** | <code>string</code> | USB Product ID (for USB connection types).                               |
+| Prop            | Type                | Description                                                                                                                                                                                                                                                    | Since |
+| --------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`name`**      | <code>string</code> | Human-readable name of the device.                                                                                                                                                                                                                             | 0.0.1 |
+| **`address`**   | <code>string</code> | Connection address of the device. - IP Address (`192.168.1.100`) for Network connections - MAC address (`00:11:22:33:44:55`) for Bluetooth on Android/System - Unique ID (`id`) for Web Bluetooth / BLE on iOS - Serial Number or `vendorId:productId` for USB | 0.0.1 |
+| **`vendorId`**  | <code>string</code> | USB Vendor ID (for USB connection types).                                                                                                                                                                                                                      | 0.0.1 |
+| **`productId`** | <code>string</code> | USB Product ID (for USB connection types).                                                                                                                                                                                                                     | 0.0.1 |
 
 
 #### DiscoverOptions
 
-| Prop            | Type                                           | Description                                                                                                                                                       |
-| --------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`type`**      | <code>'USB' \| 'BLUETOOTH' \| 'NETWORK'</code> | The type of peripheral hardware to scan for.                                                                                                                      |
-| **`services`**  | <code>string[]</code>                          | [Bluetooth] Optional array of Service UUIDs (e.g. ['18F0', 'FFF0']) to filter discovered BLE peripherals. Useful for finding specific types of hardware natively. |
-| **`vendorId`**  | <code>number</code>                            | [USB] Optional Vendor ID to filter discovered USB devices.                                                                                                        |
-| **`productId`** | <code>number</code>                            | [USB] Optional Product ID to filter discovered USB devices.                                                                                                       |
+| Prop            | Type                                           | Description                                                                                | Since |
+| --------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------ | ----- |
+| **`type`**      | <code>'USB' \| 'BLUETOOTH' \| 'NETWORK'</code> | The type of peripheral hardware to scan for.                                               | 0.0.1 |
+| **`services`**  | <code>string[]</code>                          | [Bluetooth] Optional array of Service UUIDs to filter discovered BLE peripherals natively. | 0.0.1 |
+| **`vendorId`**  | <code>number</code>                            | [USB] Optional Vendor ID to filter discovered USB devices.                                 | 0.0.1 |
+| **`productId`** | <code>number</code>                            | [USB] Optional Product ID to filter discovered USB devices.                                | 0.0.1 |
 
 
 #### ConnectOptions
 
-| Prop          | Type                                           | Description                                                                         |
-| ------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
-| **`type`**    | <code>'USB' \| 'BLUETOOTH' \| 'NETWORK'</code> | The type of peripheral hardware to connect to.                                      |
-| **`address`** | <code>string</code>                            | The connection address mapped to the queried hardware device.                       |
-| **`port`**    | <code>number</code>                            | Override port for Network connections. (Default: 9100)                              |
-| **`timeout`** | <code>number</code>                            | Timeout in milliseconds for hardware connection attempts. (Default: 5000)           |
-| **`mtu`**     | <code>number</code>                            | Request specific MTU (Maximum Transmission Unit) size for Bluetooth LE connections. |
+| Prop          | Type                                           | Description                                                                                                                                                      | Default           | Since |
+| ------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----- |
+| **`type`**    | <code>'USB' \| 'BLUETOOTH' \| 'NETWORK'</code> | The type of peripheral hardware to connect to.                                                                                                                   |                   | 0.0.1 |
+| **`address`** | <code>string</code>                            | The connection address mapped to the queried hardware device. Obtain this address via `discoverDevices()`.                                                       |                   | 0.0.1 |
+| **`port`**    | <code>number</code>                            | Override port for Network (TCP/WebSocket) connections.                                                                                                           | <code>9100</code> | 0.0.1 |
+| **`timeout`** | <code>number</code>                            | Timeout in milliseconds for hardware connection attempts.                                                                                                        | <code>5000</code> | 0.0.1 |
+| **`mtu`**     | <code>number</code>                            | Request specific MTU (Maximum Transmission Unit) size for Bluetooth LE connections. Android/iOS only. Use this if your peripheral expects larger payload chunks. |                   | 0.0.1 |
 
 
 #### WriteOptions
 
-| Prop          | Type                                                                    | Description                                                                             |
-| ------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| **`data`**    | <code>string \| number[] \| <a href="#uint8array">Uint8Array</a></code> | Raw byte payload to write. The Client automatically handles Base64 conversion natively. |
-| **`timeout`** | <code>number</code>                                                     | Timeout in milliseconds for the write operation. (Default: 5000)                        |
+| Prop          | Type                                                                    | Description                                                                                                                                                                                                             | Default           | Since |
+| ------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----- |
+| **`data`**    | <code>string \| number[] \| <a href="#uint8array">Uint8Array</a></code> | Raw byte payload to write. The wrapper client handles Base64 encoding natively for Capacitor. For sending ESC/POS or ZPL strings directly, convert them to <a href="#uint8array">Uint8Array</a> using an encoder first. |                   | 0.0.1 |
+| **`timeout`** | <code>number</code>                                                     | Timeout in milliseconds for the write operation.                                                                                                                                                                        | <code>5000</code> | 0.0.1 |
 
 
 #### Uint8Array
@@ -316,6 +412,14 @@ buffer as needed.
 | Method    | Signature                                                                               | Description                                                     |
 | --------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | **slice** | (begin: number, end?: number \| undefined) =&gt; <a href="#arraybuffer">ArrayBuffer</a> | Returns a section of an <a href="#arraybuffer">ArrayBuffer</a>. |
+
+
+#### AutoReconnectOptions
+
+| Prop             | Type                | Description                                             | Default           | Since |
+| ---------------- | ------------------- | ------------------------------------------------------- | ----------------- | ----- |
+| **`timeout`**    | <code>number</code> | Timeout in milliseconds for the reconnection attempt.   | <code>5000</code> | 0.0.2 |
+| **`maxRetries`** | <code>number</code> | Maximum number of reconnection attempts before failing. | <code>1</code>    | 0.0.2 |
 
 
 ### Type Aliases

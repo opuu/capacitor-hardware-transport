@@ -1,21 +1,21 @@
 package rocks.opu.htransport;
 
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.app.PendingIntent;
+import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
-import android.hardware.usb.UsbManager;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
-import android.hardware.usb.UsbConstants;
-
+import android.hardware.usb.UsbManager;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class UsbDeviceHandler implements Device {
+
     private String address;
     private Context context;
     private UsbManager usbManager;
@@ -55,11 +55,13 @@ public class UsbDeviceHandler implements Device {
         } else {
             Intent intent = new Intent(ACTION_USB_PERMISSION);
             intent.setPackage(context.getPackageName());
-            
-            int pendingFlags = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S ? 
-                    PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT : PendingIntent.FLAG_UPDATE_CURRENT;
+
+            int pendingFlags =
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                    ? PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent permissionIntent = PendingIntent.getBroadcast(context, 0, intent, pendingFlags);
-            
+
             BroadcastReceiver usbReceiver = new BroadcastReceiver() {
                 public void onReceive(Context context, Intent intent) {
                     String action = intent.getAction();
@@ -85,7 +87,7 @@ public class UsbDeviceHandler implements Device {
             } else {
                 context.registerReceiver(usbReceiver, filter);
             }
-            
+
             usbManager.requestPermission(targetDevice, permissionIntent);
         }
     }
@@ -104,7 +106,7 @@ public class UsbDeviceHandler implements Device {
                     tempOut = ep;
                 }
             }
-            
+
             if (tempOut != null) {
                 usbInterface = iface;
                 usbEndpointOut = tempOut;
@@ -129,7 +131,7 @@ public class UsbDeviceHandler implements Device {
 
     @Override
     public void disconnect() {
-        try { 
+        try {
             if (usbConnection != null) {
                 if (usbInterface != null) usbConnection.releaseInterface(usbInterface);
                 usbConnection.close();
