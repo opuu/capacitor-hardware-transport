@@ -1,6 +1,6 @@
 {
   "name": "@opuu/capacitor-hardware-transport",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Universal Capacitor plugin for raw data hardware transport over USB, Bluetooth (BLE), and Network (TCP) interfaces.",
   "homepage": "https://github.com/opuu/capacitor-hardware-transport#readme",
   "main": "dist/plugin.cjs.js",
